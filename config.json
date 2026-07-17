@@ -1,0 +1,527 @@
+{
+  "timezone": "Asia/Shanghai",
+  "person_name": "你的姓名",
+  "person_open_id": "",
+  "default_date_mode": "yesterday",
+  "todo_file": "data\\todo.docx",
+  "runs_dir": "runs",
+  "report_output_dir": "outputs",
+  "schedule": {
+    "daily": {
+      "time": "11:00",
+      "date_mode": "yesterday",
+      "flow": "抓昨天飞书和本地手记 -> AI 汇总 -> 写多维表 -> 机器人发预览"
+    },
+    "ai_usage": {
+      "time": "10:50",
+      "note": "AI 使用记录先写入 AI 日报文档，日报任务再读取当日 H2；两个任务不要调反。"
+    },
+    "weekly": {
+      "time": "周四 18:30",
+      "date_mode": "current_week",
+      "flow": "拉本周多维表 -> AI 归并 -> 写部门周报 sheet -> 机器人发预览"
+    }
+  },
+  "collection": {
+    "default_timeout_seconds": 180,
+    "time_placeholders": {
+      "date": "YYYY-MM-DD",
+      "start": "YYYY-MM-DD 00:00:00",
+      "end": "YYYY-MM-DD 23:59:59",
+      "start_iso": "YYYY-MM-DDT00:00:00+08:00",
+      "end_iso": "YYYY-MM-DDT23:59:59+08:00",
+      "start_epoch": "当天 00:00:00 的 epoch 秒；lark-cli im 必须用这个",
+      "end_epoch": "当天 23:59:59 的 epoch 秒；lark-cli im 必须用这个",
+      "out_dir": "本次运行产物目录"
+    },
+    "exclude_chat_keywords": [
+      "热热",
+      "表情包",
+      "闲置发布",
+      "反卷"
+    ],
+    "work_keywords": [
+      "日报",
+      "周报",
+      "会议",
+      "纪要",
+      "数据",
+      "口径",
+      "指标",
+      "看板",
+      "报表",
+      "项目",
+      "需求",
+      "排查",
+      "问题",
+      "风险",
+      "结论",
+      "方案",
+      "复盘",
+      "进展",
+      "待办",
+      "确认",
+      "同步",
+      "飞书",
+      "多维表",
+      "AI",
+      "技能",
+      "Codex",
+      "Claude"
+    ],
+    "doc_title_blacklist": [
+      "工作日报",
+      "日报自动化",
+      "AI日报"
+    ],
+    "noise_filter": {
+      "ack_words": [
+        "ok",
+        "okay",
+        "收到",
+        "好的",
+        "好",
+        "嗯",
+        "嗯嗯",
+        "了解",
+        "明白",
+        "已阅",
+        "辛苦",
+        "谢谢",
+        "多谢",
+        "赞",
+        "1",
+        "是",
+        "对"
+      ],
+      "system_keywords": [
+        "加入群聊",
+        "撤回了一条消息",
+        "修改群名",
+        "系统通知",
+        "已离开群聊",
+        "创建了日程",
+        "修改了日程"
+      ],
+      "keep_at_messages": true,
+      "keep_self_sent_messages": true,
+      "group_chat_personal_gate": "群聊消息只有 sender 是 person_open_id，或 mentions 中包含 person_open_id/person_name 时才进入日报；其他人的普通发言即使命中 work_keywords 也会过滤。"
+    }
+  },
+  "feishu": {
+    "auth_note": "采集命令需要自行接入 lark-cli、飞书开放 API 或内部导出工具；脚本负责调度、日期占位、落盘和清洗。",
+    "pitfalls": [
+      "lark-cli 写入类命令在权限弹窗出现前可能已经发出 POST；拒绝授权不等于回滚，写入前必须先 list 看实际状态。",
+      "lark-cli im 时间窗只认 epoch 秒；传 ISO 字符串可能静默返回 0 条。",
+      "会议日志只能证明参加过会议，不能直接当成核心工作。",
+      "会议纪要容易把他人观点误归因给本人，必须结合本人发言、会后私聊或文档动作判断。",
+      "群聊信息噪声高，必须先排除闲聊群，再过滤 ACK、表情、权限卡片和系统通知。",
+      "私聊要保留双向上下文，单条消息容易误判为待办或结论。",
+      "@我 和 @all 不等于待办，必须有明确动作、对象和时间要求。",
+      "当天编辑文档只能证明有文档动作，仍需结合标题、编辑时间和相关消息判断业务意义。",
+      "排除日报类文档，避免 AI 生成产物被再次喂回日报链路形成循环依赖。",
+      "AI 推断的待办必须先确认，不能直接写入多维表格。"
+    ],
+    "sources": {
+      "calendar_agenda": {
+        "enabled": true,
+        "required": true,
+        "purpose": "还原昨天 0:00-23:59 的会议/日程，用于时间安排和会议覆盖检查。",
+        "command": "lark-cli calendar +agenda --as user --start {start_iso} --end {end_iso} --json",
+        "example_command": "lark-cli calendar +agenda --as user --start {start_iso} --end {end_iso} --json",
+        "expected_output": "JSON 数组；建议字段：title,start_time,end_time,duration_minutes,organizer,participants,calendar_event_id,meeting_url",
+        "pitfalls": [
+          "日历事件标题太泛时，AI 没有上下文记忆，容易不知道会议含义。",
+          "只用于时间安排，不直接进入核心工作。",
+          "重复会议、改期会议要按 title + start_time 去重。"
+        ]
+      },
+      "minutes": {
+        "enabled": true,
+        "required": true,
+        "purpose": "先搜索昨天本人参与的妙记，再由 collection.py 使用 lark-cli vc +notes --minute-tokens 拉取会议记录、总结、待办、章节和逐字稿文件。",
+        "command": "lark-cli minutes +search --as user --participant-ids me --start {date} --end {date} --json",
+        "example_command": "lark-cli minutes +search --as user --participant-ids me --start {date} --end {date} --json",
+        "expected_output": "搜索结果 JSON；collection.py 会从 token/minute_token/minute_url/url 提取 minute_token，并补充 notes、summary、todos、chapters、keywords、transcript_file",
+        "pitfalls": [
+          "纪要摘要不是日报，不能整段搬运。",
+          "涉及本人动作时，要能追溯到本人发言、分工或会后推进。",
+          "没有明确归属的待办只能放入待确认待办。"
+        ]
+      },
+      "docs": {
+        "enabled": true,
+        "required": false,
+        "purpose": "采集昨天本人创建或编辑过的飞书云文档，用于识别真实交付物、沉淀和文档动作。",
+        "command": "lark-cli docs +search --as user --page-size 20 --json",
+        "example_command": "lark-cli docs +search --as user --page-size 20 --json",
+        "expected_output": "JSON 数组；建议字段：doc_title,doc_url,doc_token,edit_time,operation,summary,owner",
+        "pitfalls": [
+          "打开或浏览不等于编辑，要区分 view 和 edit。",
+          "文档标题不能完全说明贡献，需要结合编辑摘要或关联聊天。",
+          "多人协作文档要避免把他人贡献误归因给本人。",
+          "标题命中 doc_title_blacklist 的日报类文档应排除，避免循环依赖。"
+        ]
+      },
+      "im_chat_index": {
+        "enabled": false,
+        "required": false,
+        "purpose": "可选：列出本人加入的群和私聊。当前日报只采集固定的 3 个群聊，因此默认关闭。",
+        "command": "lark-cli im +chat-list --as user --types group,p2p --json",
+        "example_command": "lark-cli im +chat-list --as user --types group,p2p --json",
+        "expected_output": "JSON 数组；建议字段：chat_id,chat_name,chat_type,member_count",
+        "pitfalls": [
+          "群很多时不要全量喂给 AI，先按群名黑名单和消息关键词过滤。",
+          "私聊和群聊要区分，私聊更适合判断真实推进。"
+        ]
+      },
+      "im_messages": {
+        "enabled": false,
+        "required": false,
+        "purpose": "旧版全量 IM 采集源。当前 lark-cli 的 +chat-messages-list 必须指定 chat_id，因此改用下面 3 个固定群源。",
+        "command": "",
+        "example_command": "lark-cli im +chat-messages-list --as user --chat-id oc_xxx --start {start_iso} --end {end_iso} --json",
+        "expected_output": "JSON 数组；建议字段：chat_id,chat_name,chat_type,msg_id,sender,send_time,content,mentions,thread_id,direction",
+        "pitfalls": [
+          "IM 时间窗必须使用 ISO 字符串并带本地时区，例如 2026-06-16T00:00:00+08:00。",
+          "同一主题串要尽量保留 thread_id，避免丢失上下文。",
+          "只采本人发送会丢上下文，只采对方发送会误判待办。",
+          "@all 多为通知，不默认算作个人待办。"
+        ]
+      },
+      "im_group_jtjyfx_2026": {
+        "enabled": false,
+        "required": false,
+        "purpose": "采集“集团经营分析部-2026”中日报当天的群聊消息。",
+        "chat_name": "示例群聊1",
+        "chat_id": "",
+        "command": "",
+        "example_command": "lark-cli im +chat-messages-list --as user --chat-id <CHAT_ID> --start {start_iso} --end {end_iso} --page-size 50 --order asc --json",
+        "expected_output": "JSON 数组；建议字段：chat_id,chat_name,chat_type,msg_id,sender,send_time,content,mentions,thread_id,direction",
+        "pitfalls": [
+          "仅采指定群当天消息；后续由过滤规则保留 @我、我发的、或命中工作关键词的内容。",
+          "@all 多为通知，不默认算作个人待办。"
+        ]
+      },
+      "im_group_ai_interest_2026": {
+        "enabled": false,
+        "required": false,
+        "purpose": "采集“AI 兴趣学习小组-2026”中日报当天的群聊消息。",
+        "chat_name": "示例群聊2",
+        "chat_id": "",
+        "command": "",
+        "example_command": "lark-cli im +chat-messages-list --as user --chat-id <CHAT_ID> --start {start_iso} --end {end_iso} --page-size 50 --order asc --json",
+        "expected_output": "JSON 数组；建议字段：chat_id,chat_name,chat_type,msg_id,sender,send_time,content,mentions,thread_id,direction",
+        "pitfalls": [
+          "仅采指定群当天消息；后续由过滤规则保留 @我、我发的、或命中工作关键词的内容。",
+          "@all 多为通知，不默认算作个人待办。"
+        ]
+      },
+      "im_group_jf_ai_push": {
+        "enabled": false,
+        "required": false,
+        "purpose": "采集“经分 AI 推进小组——致力于打造最智能的经营分析团队”中日报当天的群聊消息。",
+        "chat_name": "示例群聊3",
+        "chat_id": "",
+        "command": "",
+        "example_command": "lark-cli im +chat-messages-list --as user --chat-id <CHAT_ID> --start {start_iso} --end {end_iso} --page-size 50 --order asc --json",
+        "expected_output": "JSON 数组；建议字段：chat_id,chat_name,chat_type,msg_id,sender,send_time,content,mentions,thread_id,direction",
+        "pitfalls": [
+          "仅采指定群当天消息；后续由过滤规则保留 @我、我发的、或命中工作关键词的内容。",
+          "@all 多为通知，不默认算作个人待办。"
+        ]
+      },
+      "ai_usage_doc": {
+        "enabled": false,
+        "required": false,
+        "purpose": "读取 AI 日报文档里昨天的 H2 段，把 Claude Code / Codex 等 AI 工具使用记录并入日报。",
+        "command": "lark-cli docs read-section --as user --doc-token {ai_usage_doc_token} --date {date} --heading-level 2 --json",
+        "doc_token": "",
+        "example_command": "lark-cli docs read-section --as user --doc-token {ai_usage_doc_token} --date {date} --heading-level 2 --json",
+        "expected_output": "JSON 数组；建议字段：tool,task,summary,doc_url,section_title",
+        "pitfalls": [
+          "AI 使用记录子链路要先跑，daily 再读取；时序不要调反。",
+          "只保留已润色成工作口径的 AI 使用记录，避免把工具流水账写进日报。"
+        ]
+      }
+    }
+  },
+  "local_sources": {
+    "todo.docx": {
+      "enabled": true,
+      "path": "data\\todo.docx",
+      "purpose": "补充本地记录的今日所做事项，作为飞书痕迹之外的个人工作证据。",
+      "pitfalls": [
+        "真正的 .docx 是 zip/XML 格式，脚本会按 Word 文档解析，不能当纯文本读取。",
+        "没有日期标题时，脚本默认取末尾 50 行作为候选证据。",
+        "本地记录也要进入证据判断，不能自动视为已完成成果。"
+      ]
+    },
+    "local_excel": {
+      "enabled": false,
+      "path": "",
+      "sheet": "日报",
+      "date_column": "日期",
+      "content_column": "事项",
+      "purpose": "读取本地 Excel「日报」当月 sheet 里手写的 todo。",
+      "pitfalls": [
+        "Excel 手记能补飞书无痕事项，但仍要去重。",
+        "日期列可能是 Excel 日期对象或文本，脚本需要统一成 YYYY-MM-DD。",
+        "AI 写法不同会导致字面去重失败，例如“AI周会”和“ai周会（轮流分享进展）”。"
+      ]
+    },
+    "learning_docs": {
+      "enabled": true,
+      "path": "data\\学习",
+      "file_globs": [
+        "*.docx"
+      ],
+      "date_heading_examples": [
+        "6.16",
+        "06.16",
+        "6/16",
+        "6月16日",
+        "2026-06-16"
+      ],
+      "purpose": "读取本地学习文档中日报当天标题下的学习内容，包含文字和图片证据，用于日报的“AI 工作与思考”和“业务知识沉淀”。",
+      "pitfalls": [
+        "只收集命中当天日期标题后的内容；没有当天标题时不兜底读取全文。",
+        "跳过 Word 临时锁文件（~$ 开头）。",
+        "当天段落中的图片会导出到运行目录，summarize.py 会在启用 vision_enabled 时把图片作为模型输入。"
+      ]
+    },
+    "ai_tool_usage": {
+      "enabled": true,
+      "required": false,
+      "purpose": "直接采集 Codex 客户端、小龙虾、Claude Code、ChatGPT 网页端、豆包、Kimi、DeepSeek 的 AI 使用记录，作为日报“AI 工作与思考”的数据源。",
+      "pitfalls": [
+        "网页端首次采集必须有头模式手动登录一次，后续才能复用浏览器用户数据目录。",
+        "网页端 DOM 可能变化，抓不到历史会话时优先维护 collect_ai_usage.py 的侧边栏选择器。",
+        "不要把完整聊天原文直接写入日报，脚本只输出截断摘要和证据路径。",
+        "AI 使用记录可能包含隐私、token、客户信息，要先通过 redact_patterns 脱敏。",
+        "同一个任务可能跨多个 AI 工具完成，最终由 summarize.py 归并到“AI 工作与思考”。"
+      ],
+      "settings": {
+        "max_chars_per_record": 6000,
+        "max_summary_chars": 1200,
+        "max_summary_items": 80,
+        "max_web_chats": 20,
+        "undated_history_fallback_chats": 3,
+        "exclude_path_keywords": [
+          "\\.codex\\.tmp\\",
+          "\\plugins\\",
+          "\\skills\\",
+          "\\node_modules\\",
+          "\\.git\\"
+        ],
+        "redact_patterns": [
+          "sk-[A-Za-z0-9_-]+",
+          "Bearer\\s+[A-Za-z0-9._-]+",
+          "1[3-9]\\d{9}"
+        ]
+      },
+      "web": {
+        "enabled": true,
+        "headless": false,
+        "login_wait_ms": 600000,
+        "login_poll_ms": 30000,
+        "order": [
+          "deepseek_web",
+          "kimi_web",
+          "doubao_web",
+          "chatgpt_web"
+        ],
+        "note": "设置 enabled=true 后，collection.py 会给 collect_ai_usage.py 追加 --web；首次请保持 headless=false 手动登录。"
+      },
+      "sources": {
+        "codex": {
+          "enabled": true,
+          "display_name": "Codex",
+          "type": "local_files",
+          "paths": [
+            "%USERPROFILE%\\.codex\\sessions"
+          ],
+          "file_globs": [
+            "**/*.jsonl",
+            "**/*.json"
+          ],
+          "use_mtime": true,
+          "note": "默认只读取 Codex 会话目录，避免把插件缓存、技能文档和工作区文件误当成聊天记录。"
+        },
+        "openclaw": {
+          "enabled": true,
+          "display_name": "OpenClaw",
+          "type": "local_files",
+          "paths": [
+            "%USERPROFILE%\\.openclaw\\logs",
+            "%USERPROFILE%\\.openclaw\\tui"
+          ],
+          "file_globs": [
+            "**/*.jsonl",
+            "**/*.json",
+            "**/*.md",
+            "**/*.txt"
+          ],
+          "use_mtime": true,
+          "note": "只读取 OpenClaw 日志和最近会话状态；不扫描技能目录、browser_profiles 等目录，避免采集到技能文档或网页登录态缓存。"
+        },
+        "xiaolongxia": {
+          "enabled": true,
+          "display_name": "小龙虾",
+          "type": "local_files",
+          "paths": [
+            "data\\ai_usage\\xiaolongxia"
+          ],
+          "file_globs": [
+            "**/*.json",
+            "**/*.jsonl",
+            "**/*.md",
+            "**/*.txt",
+            "**/*.html"
+          ],
+          "use_mtime": true,
+          "note": "如果小龙虾没有稳定本地日志，建议每天导出聊天到该目录。"
+        },
+        "claude_code": {
+          "enabled": true,
+          "display_name": "Claude Code",
+          "type": "local_files",
+          "paths": [
+            "%USERPROFILE%\\.claude\\projects",
+            "data\\ai_usage\\claude_code"
+          ],
+          "file_globs": [
+            "**/*.jsonl",
+            "**/*.json",
+            "**/*.md",
+            "**/*.txt"
+          ],
+          "use_mtime": true,
+          "note": "Claude Code 常见记录是 JSONL transcript；若路径不同，在这里补充。"
+        },
+        "chatgpt_web": {
+          "enabled": true,
+          "display_name": "ChatGPT 网页端",
+          "type": "web",
+          "url": "https://chatgpt.com/",
+          "base_url": "https://chatgpt.com",
+          "profile_dir": "browser_profiles\\chatgpt",
+          "auto_collect": false,
+          "max_chats": 20,
+          "wait_ms": 3500,
+          "chat_wait_ms": 2500,
+          "login_wait_ms": 600000,
+          "login_poll_ms": 30000,
+          "strict_date_filter": true
+        },
+        "doubao_web": {
+          "enabled": true,
+          "display_name": "豆包网页端",
+          "type": "web",
+          "url": "https://www.doubao.com/chat/",
+          "base_url": "https://www.doubao.com",
+          "profile_dir": "browser_profiles\\doubao",
+          "auto_collect": false,
+          "max_chats": 20,
+          "wait_ms": 3500,
+          "chat_wait_ms": 2500,
+          "login_wait_ms": 600000,
+          "login_poll_ms": 30000,
+          "strict_date_filter": true
+        },
+        "kimi_web": {
+          "enabled": true,
+          "display_name": "Kimi 网页端",
+          "type": "web",
+          "url": "https://www.kimi.com/",
+          "base_url": "https://www.kimi.com",
+          "profile_dir": "browser_profiles\\kimi",
+          "auto_collect": false,
+          "max_chats": 20,
+          "wait_ms": 3500,
+          "chat_wait_ms": 2500,
+          "login_wait_ms": 600000,
+          "login_poll_ms": 30000,
+          "strict_date_filter": true
+        },
+        "deepseek_web": {
+          "enabled": true,
+          "display_name": "DeepSeek 网页端",
+          "type": "web",
+          "url": "https://chat.deepseek.com/",
+          "base_url": "https://chat.deepseek.com",
+          "profile_dir": "browser_profiles\\deepseek",
+          "auto_collect": false,
+          "max_chats": 20,
+          "wait_ms": 3500,
+          "chat_wait_ms": 2500,
+          "login_wait_ms": 600000,
+          "login_poll_ms": 30000,
+          "strict_date_filter": true,
+          "keep_undated_when_logged_in": true
+        }
+      }
+    }
+  },
+  "dedupe": {
+    "strategy": "normalized_text",
+    "pitfalls": [
+      "当前去重只看归一化文本，语义相同但写法不同可能被当成两条。",
+      "写入多维表前建议先 list 当天记录，再决定是否补写或人工处理。"
+    ]
+  },
+  "llm": {
+    "provider": "openai_compatible",
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-chat",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "vision_enabled": true,
+    "max_images": 20,
+    "command": ""
+  },
+  "publish": {
+    "dry_run": true,
+    "daily_doc": {
+      "enabled": false,
+      "url": "",
+      "mode": "append",
+      "format": "markdown",
+      "note": "可选：填入自己的飞书文档或 Wiki URL 后，publish.py 会把 report.md 追加写入文档末尾。"
+    },
+    "daily_base": {
+      "base_token": "",
+      "table_id": "",
+      "default_commit": false
+    },
+    "weekly_sheet": {
+      "spreadsheet_token": "",
+      "sheet_id": "",
+      "my_row": 7,
+      "week_label_match": "起始日相差 <= 1 天时允许 fuzzy 匹配"
+    },
+    "robot": {
+      "open_id": "",
+      "name": "日报机器人"
+    },
+    "commands": {
+      "write_doc": "",
+      "send_message": "",
+      "write_bitable": "",
+      "write_weekly_sheet": ""
+    },
+    "sheet_style": {
+      "title_color": "#1f2329",
+      "note_color": "#812520",
+      "conclusion_color": "#2ea121",
+      "font_size": 10
+    },
+    "pitfalls": [
+      "dry_run=false 或 --commit 前先确认飞书文档 ID、接收人 ID、多维表格 ID 和 sheet ID。",
+      "lark-cli 写入命令可能无法靠拒绝授权回滚，写前必须先查实际状态。",
+      "飞书 sheets 写富文本要走裸 API，lark-cli sheets write 可能吞链接段。",
+      "飞书 sheets API 颜色要用十六进制，例如 #1f2329，不要用 rgb(31, 35, 41)。",
+      "待确认待办不能直接写入多维表格。",
+      "发布失败时保留 report.md、todos_pending.json 和 publish_result.json 便于重试。"
+    ]
+  }
+}

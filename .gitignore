@@ -1,0 +1,38 @@
+# 系统和编辑器噪声
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node 和浏览器工具产物
+node_modules/
+playwright-report/
+test-results/
+
+# 本地运行产物
+runs/
+outputs/
+*.log
+
+# 本地数据和导出证据
+data/
+browser_profiles/
+
+# 密钥和本地覆盖配置
+.env
+.env.*
+!.env.example
+config.local.json
+config.private.json
+
+# 临时沙盒文件
+tmp/
+temp/
